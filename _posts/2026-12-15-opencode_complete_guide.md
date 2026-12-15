@@ -1,8 +1,9 @@
 ---
-title: "راهنمای جامع OpenCode: از مفاهیم پایه تا تنظیمات حرفه‌ای"
+title: "راهنمای جامع OpenCode از مفاهیم پایه تا تنظیمات حرفه‌ای"
 description: "معماری، نصب روی ویندوز، مدل دلخواه، Agent، Command، Skill، MCP، Plugin، Permission و فایل‌های آماده برای پروژه‌های .NET، Angular و Nuxt"
 categories: [AI, DevTools]
 tags: [opencode, ai-agent, mcp, dotnet, angular, nuxt]
+mermaid: true
 ---
 
 ## OpenCode چیست؟
