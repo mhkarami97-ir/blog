@@ -739,17 +739,3 @@ path "company/metadata/secrets/My/Prj/Worker/AppSettings" {
 3. **سازگاری و انعطاف**: متغیرهای Legacy و Fallback باعث می‌شوند مهاجرت از تنظیمات قبلی بدون شکستن سرویس‌های موجود انجام شود.
 
 اگر می‌خواهید امنیت را یک قدم بالاتر ببرید، به‌جای `UserPass` با رمز ثابت، از روش‌های مبتنی بر Token کوتاه‌عمر یا AppRole استفاده کنید و رمزها را از ConfigMap به Secret کلاستر منتقل کنید.
-
-## منابع
-
-- [Environment.GetEnvironmentVariable — Microsoft Learn](https://learn.microsoft.com/en-us/dotnet/api/system.environment.getenvironmentvariable)
-- [JsonSerializerOptions — Microsoft Learn](https://learn.microsoft.com/en-us/dotnet/api/system.text.json.jsonserializeroptions)
-- [JsonSerializer.Deserialize — Microsoft Learn](https://learn.microsoft.com/en-us/dotnet/api/system.text.json.jsonserializer.deserialize)
-- [JsonCommentHandling — Microsoft Learn](https://learn.microsoft.com/en-us/dotnet/api/system.text.json.jsoncommenthandling)
-- [ConfigMaps — Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/)
-- [Secrets — Kubernetes](https://kubernetes.io/docs/concepts/configuration/secret/)
-- [Automated Sync Policy — Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
-- [Sync Options — Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
-- [Key/Value v2 — HashiCorp Vault](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2)
-- [Userpass — HashiCorp Vault](https://developer.hashicorp.com/vault/docs/auth/userpass)
-- [VaultSharp.Extensions.Configuration — NuGet](https://www.nuget.org/packages/VaultSharp.Extensions.Configuration)
