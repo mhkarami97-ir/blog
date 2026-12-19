@@ -1,18 +1,18 @@
 ---
 title: "پیکربندی Vault در .NET با متغیرهای محیطی؛ تفکیک Business و Secret و بارگذاری خودکار"
-description: "روش استفاده از HashiCorp Vault در پروژه‌های .NET با VaultSharp.Extensions.Configuration: نگاشت نام متغیرهای محیطی از appsettings یا Embedded Resource، تفکیک تنظیمات Business و Secret، احراز هویت UserPass و Token، بارگذاری مجدد خودکار و نمونه ConfigMap."
+description: "روش استفاده از HashiCorp Vault در پروژه‌های .NET با VaultSharp.Extensions.Configuration: نگاشت نام متغیرهای محیطی از values.yaml و VAULT_NAMES_JSON، تفکیک تنظیمات Business و Secret، احراز هویت UserPass و Token، بارگذاری مجدد خودکار و نمونه ConfigMap."
 categories: [dotnet, security, devops]
-tags: [vault, dotnet, configuration, secrets-management, userpass, vaultsharp, configmap, env]
+tags: [vault, dotnet, configuration, secrets-management, userpass, vaultsharp, configmap, env, kubernetes, argocd]
 ---
 
 در مطلب قبلی ([استفاده از Vault بجای AppSetting در .Net](/posts/use_vault_net/)) یک روش ساده برای خواندن تنظیمات از Vault با `VaultSharp.Extensions.Configuration` دیدیم. اما وقتی پروژه بزرگ‌تر می‌شود، چند مسئله جدی پیش می‌آید:
 
 - تنظیمات عادی برنامه (Business) و اطلاعات محرمانه (Secret) باید از هم جدا شوند و هر کدام مسیر و دسترسی جداگانه داشته باشند.
-- آدرس سرور، نام Mount و روش احراز هویت نباید داخل `appsettings.json` هاردکد شوند؛ چون بین محیط‌ها (Development، Beta، Production) متفاوت‌اند.
+- آدرس سرور، نام Mount و روش احراز هویت نباید داخل کد هاردکد شوند؛ چون بین محیط‌ها (Development، Beta، Production) متفاوت‌اند.
 - بعضی محیط‌ها فقط `Username/Password` دارند و بعضی فقط `Token`.
 - باید بتوان بدون ری‌استارت کردن سرویس، تغییرات Vault را دریافت کرد.
 
-در این نوشته یک پیاده‌سازی کامل و قابل استفاده را مرور می‌کنیم که همه‌ی این موارد را با **متغیرهای محیطی** مدیریت می‌کند و حتی نام همین متغیرها هم از بیرون قابل تنظیم است. کد به دو بخش تقسیم شده است: کلاس نگاشت نام متغیرها (که دو روش برای تأمین آن معرفی می‌کنیم) و کلاس Extension برای اتصال Vault به `IHostBuilder`.
+در این نوشته یک پیاده‌سازی کامل و قابل استفاده را مرور می‌کنیم که همه‌ی این موارد را با **متغیرهای محیطی** مدیریت می‌کند و نام همین متغیرها را هم از ریپوی deploy قابل تنظیم می‌کند. کد به دو بخش تقسیم شده است: کلاس نگاشت نام متغیرها (که نام‌ها را از `VAULT_NAMES_JSON` در `values.yaml` می‌خواند) و کلاس Extension برای اتصال Vault به `IHostBuilder`.
 
 ## پیش‌نیازها
 
@@ -26,244 +26,73 @@ dotnet add package VaultSharp.Extensions.Configuration
 
 > نکته: این پکیج روی VaultSharp ساخته شده و از KV2 پشتیبانی می‌کند. طبق مستندات آن، مسیر خواندن هر کلید به شکل `{mount}/{basePath}` است و برای تشخیص تغییرات، نسخه‌ی متادیتای کلید را بررسی می‌کند؛ پس کاربر Vault باید علاوه بر `data` به `metadata` هم دسترسی خواندن داشته باشد.
 
-## روش اول: نگاشت نام متغیرهای محیطی از روی Configuration
+## نگاشت نام متغیرها از `values.yaml`
 
-در نسخه‌ی قبلی، نام متغیرهای محیطی به‌صورت `const string` داخل کد ثابت بود. مشکل اینجاست که اگر در یک محیط نام متغیرها متفاوت باشد (مثلاً در یک کلاستر از پیشوند دیگری استفاده شود)، باید کد را تغییر می‌دادیم. در نسخه‌ی جدید، این نام‌ها از بخش `Vault:EnvironmentVariables` در `appsettings.json` خوانده می‌شوند و اگر کلیدی در فایل نبود، همان نام پیش‌فرض `VAULT_...` استفاده می‌شود.
+هدف این است که تیم توسعه درگیر نام متغیرها و کانفیگ آن‌ها نباشد و تیم DevOps بتواند بدون هیچ تغییری در کد و بدون بیلد دوباره، نام متغیرهای محیطی Vault را تغییر دهد. چون استقرار با Kubernetes و Argo CD انجام می‌شود، این نام‌ها در ریپوی deploy و داخل `values.yaml` نگهداری می‌شوند و کد فقط یک نام ثابت (`VAULT_NAMES_JSON`) را می‌شناسد.
 
-> این روش برای زمانی مناسب است که می‌خواهید نام‌ها را در همان `appsettings` هر سرویس مدیریت کنید. اگر می‌خواهید سرویس‌ها هیچ وابستگی‌ای به `appsettings` محلی نداشته باشند، روش دوم (Embedded Resource) را در ادامه ببینید؛ کلاس Extension در هر دو روش یکسان است.
+در واقع نام‌ها از کد به ریپوی deploy منتقل شده‌اند؛ نه اینکه کاملاً حذف شوند. یک متغیر ثابت به نام `VAULT_NAMES_JSON` باقی می‌ماند که محتوایش یک JSON با کلید «نام فیلد در کد» و مقدار «نام متغیر محیطی» است. هر کلیدی که در این JSON نباشد، نام پیش‌فرض داخل کد (`VAULT_...`) را می‌گیرد.
 
-### تنظیمات در appsettings.json
+### نمونه‌ی کامل `VAULT_NAMES_JSON` در `values.yaml`
 
-```json
-{
-  "Vault": {
-    "EnvironmentVariables": {
-      "Address": "VAULT_ADDR",
-      "ProjectRootKey": "VAULT_PROJECT_ROOT_KEY",
-      "BasePath": "VAULT_BASEPATH",
-      "Mount": "VAULT_MOUNT",
-      "Secret": "VAULT_SECRET",
-      "Username": "VAULT_USERNAME",
-      "Password": "VAULT_PASSWORD",
-      "BusinessAddress": "VAULT_BUSINESS_ADDR",
-      "BusinessMount": "VAULT_BUSINESS_MOUNT",
-      "BusinessBasePath": "VAULT_BUSINESS_BASEPATH",
-      "BusinessAuthMount": "VAULT_BUSINESS_AUTH_MOUNT",
-      "BusinessUsername": "VAULT_BUSINESS_USERNAME",
-      "BusinessPassword": "VAULT_BUSINESS_PASSWORD",
-      "BusinessToken": "VAULT_BUSINESS_TOKEN",
-      "SecretAddress": "VAULT_SECRET_ADDR",
-      "SecretMount": "VAULT_SECRET_MOUNT",
-      "SecretBasePath": "VAULT_SECRET_BASEPATH",
-      "SecretAuthMount": "VAULT_SECRET_AUTH_MOUNT",
-      "SecretUsername": "VAULT_SECRET_USERNAME",
-      "SecretPassword": "VAULT_SECRET_PASSWORD",
-      "SecretToken": "VAULT_SECRET_TOKEN",
-      "Insecure": "VAULT_INSECURE",
-      "ReloadOnChange": "VAULT_RELOAD_ONCHANGE",
-      "Interval": "VAULT_INTERVAL"
-    }
-  }
-}
+در `values.yaml`، داخل بخش `configs` (با `configType: configMap` و `mountType: env`)، متغیر `VAULT_NAMES_JSON` را با مقدار چندخطی (`|`) تعریف می‌کنیم. برای اینکه DevOps همه‌ی نام‌ها را یک‌جا ببیند، هر ۲۴ نام در این نمونه آمده است:
+
+```yaml
+configs:
+  - name: vault-env
+    configType: configMap
+    mountType: env
+    data:
+      VAULT_NAMES_JSON: |
+        {
+          "Address": "VAULT_ADDR",
+          "ProjectRootKey": "VAULT_PROJECT_ROOT_KEY",
+          "BasePath": "VAULT_BASEPATH",
+          "Mount": "VAULT_MOUNT",
+          "Secret": "VAULT_SECRET",
+          "Username": "VAULT_USERNAME",
+          "Password": "VAULT_PASSWORD",
+          "BusinessAddress": "VAULT_BUSINESS_ADDR",
+          "BusinessMount": "VAULT_BUSINESS_MOUNT",
+          "BusinessBasePath": "VAULT_BUSINESS_BASEPATH",
+          "BusinessAuthMount": "VAULT_BUSINESS_AUTH_MOUNT",
+          "BusinessUsername": "VAULT_BUSINESS_USERNAME",
+          "BusinessPassword": "VAULT_BUSINESS_PASSWORD",
+          "BusinessToken": "VAULT_BUSINESS_TOKEN",
+          "SecretAddress": "VAULT_SECRET_ADDR",
+          "SecretMount": "VAULT_SECRET_MOUNT",
+          "SecretBasePath": "VAULT_SECRET_BASEPATH",
+          "SecretAuthMount": "VAULT_SECRET_AUTH_MOUNT",
+          "SecretUsername": "VAULT_SECRET_USERNAME",
+          "SecretPassword": "VAULT_SECRET_PASSWORD",
+          "SecretToken": "VAULT_SECRET_TOKEN",
+          "Insecure": "VAULT_INSECURE",
+          "ReloadOnChange": "VAULT_RELOAD_ONCHANGE",
+          "Interval": "VAULT_INTERVAL"
+        }
 ```
+
+کلیدهای این JSON همان نام فیلدهای کلاس `VaultEnvironmentVariables` هستند. اگر DevOps بخواهد مثلاً نام متغیر رمز عبور را از `VAULT_PASSWORD` به `VAULT_APP_PASSWORD` تغییر دهد، کافی است مقدار `"Password"` را در همین JSON عوض کند و متغیر محیطی را هم با همان نام جدید تعریف کند.
+
+### مقدارهای مهم در همان `data`
+
+کنار `VAULT_NAMES_JSON`، فقط متغیرهایی که واقعاً استفاده می‌شوند مقدار نمونه می‌گیرند. بقیه‌ی متغیرها اختیاری‌اند و فقط در صورت نیاز تنظیم می‌شوند:
+
+```yaml
+      VAULT_ADDR: "https://vault.example.local:8200"
+      VAULT_PROJECT_ROOT_KEY: "company"
+      VAULT_BASEPATH: "My/Prj/Worker/AppSettings"
+      VAULT_SECRET_BASEPATH: "secrets/My/Prj/Worker/AppSettings"
+      VAULT_MOUNT: "userpass"
+      VAULT_USERNAME: "vault-viewer"
+      VAULT_PASSWORD: "<از Secret بیاید>"
+      VAULT_INSECURE: "true"
+      VAULT_INTERVAL: "1800"
+      ASPNETCORE_ENVIRONMENT: "Beta"
+```
+
+> هشدار امنیتی: `VAULT_USERNAME` و `VAULT_PASSWORD` (و هر Token یا اعتبارنامه‌ی دیگر Vault) نباید در ConfigMap قرار بگیرند؛ چون ConfigMap داده را به‌صورت متن ساده نگه می‌دارد و برای داده‌ی محرمانه ساخته نشده است. این مقادیر را در `Secret` کلاستر یا سیستم مدیریت Secret نگه دارید و به‌صورت متغیر محیطی تزریق کنید. مقدار `VAULT_PASSWORD` در نمونه‌ها فقط یک جای‌نگهدار است و رمز واقعی نیست.
 
 ### کلاس نگاشت
-
-```csharp
-using Microsoft.Extensions.Configuration;
-
-namespace Common.Vault;
-
-internal static class VaultEnvironmentVariables
-{
-    private const string SectionName = "Vault:EnvironmentVariables";
-
-    // باید قبل از همه‌ی فیلدهای زیر تعریف شود، چون initializerها به ترتیب متن اجرا می‌شوند
-    private static readonly IConfigurationSection Section = LoadSection();
-
-    // ==========================================
-    // Common Vault Configuration
-    // ==========================================
-
-    // آدرس سرور Vault
-    // [Required] اگر آدرس اختصاصی Business و Secret تنظیم نشده باشد.
-    public static readonly string Address = Resolve(nameof(Address), "VAULT_ADDR");
-
-    // نام KV Mount Point اصلی
-    // [Required] برای پروژه: amsv2
-    public static readonly string ProjectRootKey = Resolve(nameof(ProjectRootKey), "VAULT_PROJECT_ROOT_KEY");
-
-    // مسیر اصلی تنظیمات برنامه در Vault
-    // [Required] اگر BasePath اختصاصی تعریف نشده باشد.
-    // مثال: AssetManagement/fund-hub/backofficetwin/Appsetings
-    public static readonly string BasePath = Resolve(nameof(BasePath), "VAULT_BASEPATH");
-
-    // نام Auth Method Mount پیش‌فرض
-    // [Optional] مقدار پیش‌فرض: userpass
-    public static readonly string Mount = Resolve(nameof(Mount), "VAULT_MOUNT");
-
-    // توکن احراز هویت قدیمی
-    // [Legacy] فقط برای سازگاری با تنظیمات قبلی
-    public static readonly string Secret = Resolve(nameof(Secret), "VAULT_SECRET");
-
-    // نام کاربری احراز هویت قدیمی
-    // [Legacy] فقط برای سازگاری با تنظیمات قبلی
-    public static readonly string Username = Resolve(nameof(Username), "VAULT_USERNAME");
-
-    // رمز عبور احراز هویت قدیمی
-    // [Legacy] فقط برای سازگاری با تنظیمات قبلی
-    public static readonly string Password = Resolve(nameof(Password), "VAULT_PASSWORD");
-
-    // ==========================================
-    // Business Configuration
-    // ==========================================
-
-    // آدرس اختصاصی Vault برای Business
-    // [Optional] در صورت عدم تنظیم، از VAULT_ADDR استفاده می‌شود.
-    public static readonly string BusinessAddress = Resolve(nameof(BusinessAddress), "VAULT_BUSINESS_ADDR");
-
-    // نام KV Mount Point اختصاصی Business
-    // [Optional] در صورت عدم تنظیم، از VAULT_PROJECT_ROOT_KEY استفاده می‌شود.
-    public static readonly string BusinessMount = Resolve(nameof(BusinessMount), "VAULT_BUSINESS_MOUNT");
-
-    // مسیر تنظیمات Business
-    // [Optional] در صورت عدم تنظیم، از VAULT_BASEPATH استفاده می‌شود.
-    public static readonly string BusinessBasePath = Resolve(nameof(BusinessBasePath), "VAULT_BUSINESS_BASEPATH");
-
-    // نام Auth Method Mount برای Business
-    // [Optional] مقدار پیش‌فرض: userpass
-    public static readonly string BusinessAuthMount = Resolve(nameof(BusinessAuthMount), "VAULT_BUSINESS_AUTH_MOUNT");
-
-    // نام کاربری احراز هویت Business
-    // [Required] در صورت استفاده از روش UserPass
-    public static readonly string BusinessUsername = Resolve(nameof(BusinessUsername), "VAULT_BUSINESS_USERNAME");
-
-    // رمز عبور احراز هویت Business
-    // [Required] در صورت استفاده از روش UserPass
-    public static readonly string BusinessPassword = Resolve(nameof(BusinessPassword), "VAULT_BUSINESS_PASSWORD");
-
-    // توکن احراز هویت Business
-    // [Alternative] جایگزین Username و Password
-    public static readonly string BusinessToken = Resolve(nameof(BusinessToken), "VAULT_BUSINESS_TOKEN");
-
-    // ==========================================
-    // Secret Configuration
-    // ==========================================
-
-    // آدرس اختصاصی Vault برای Secret
-    // [Optional] در صورت عدم تنظیم، از VAULT_ADDR استفاده می‌شود.
-    public static readonly string SecretAddress = Resolve(nameof(SecretAddress), "VAULT_SECRET_ADDR");
-
-    // نام KV Mount Point اختصاصی Secret
-    // [Optional] در صورت عدم تنظیم، از VAULT_PROJECT_ROOT_KEY استفاده می‌شود.
-    public static readonly string SecretMount = Resolve(nameof(SecretMount), "VAULT_SECRET_MOUNT");
-
-    // مسیر تنظیمات Secret
-    // [Optional] پیش‌فرض: secrets/{VAULT_BASEPATH}
-    public static readonly string SecretBasePath = Resolve(nameof(SecretBasePath), "VAULT_SECRET_BASEPATH");
-
-    // نام Auth Method Mount برای Secret
-    // [Optional] مقدار پیش‌فرض: userpass
-    public static readonly string SecretAuthMount = Resolve(nameof(SecretAuthMount), "VAULT_SECRET_AUTH_MOUNT");
-
-    // نام کاربری احراز هویت Secret
-    // [Optional] در صورت عدم تنظیم، احراز هویت Business استفاده می‌شود.
-    public static readonly string SecretUsername = Resolve(nameof(SecretUsername), "VAULT_SECRET_USERNAME");
-
-    // رمز عبور احراز هویت Secret
-    // [Optional] در صورت عدم تنظیم، احراز هویت Business استفاده می‌شود.
-    public static readonly string SecretPassword = Resolve(nameof(SecretPassword), "VAULT_SECRET_PASSWORD");
-
-    // توکن احراز هویت Secret
-    // [Alternative] برای احراز هویت مستقل Secret
-    // در صورت عدم تنظیم، احراز هویت Business استفاده می‌شود.
-    public static readonly string SecretToken = Resolve(nameof(SecretToken), "VAULT_SECRET_TOKEN");
-
-    // ==========================================
-    // General Options
-    // ==========================================
-
-    // اجازه اتصال بدون اعتبارسنجی Certificate
-    // [Optional] مقدار پیش‌فرض: false
-    public static readonly string Insecure = Resolve(nameof(Insecure), "VAULT_INSECURE");
-
-    // فعال‌سازی بررسی تغییرات تنظیمات Vault
-    // [Optional] مقدار پیش‌فرض: false
-    public static readonly string ReloadOnChange = Resolve(nameof(ReloadOnChange), "VAULT_RELOAD_ONCHANGE");
-
-    // فاصله زمانی بررسی تغییرات برحسب ثانیه
-    // [Optional] مقدار پیش‌فرض: 180
-    public static readonly string Interval = Resolve(nameof(Interval), "VAULT_INTERVAL");
-
-    // ==========================================
-    // Default Values
-    // ==========================================
-
-    // نام پیش‌فرض Auth Method
-    public const string DefaultAuthMount = "userpass";
-
-    // پیشوند مسیر تنظیمات محرمانه
-    public const string DefaultSecretPathPrefix = "secrets";
-
-    // فاصله پیش‌فرض بررسی تغییرات
-    public const int DefaultReloadInterval = 180;
-
-    private static string Resolve(string key, string defaultValue)
-    {
-        var value = Section[key];
-
-        return string.IsNullOrWhiteSpace(value) ? defaultValue : value;
-    }
-
-    private static IConfigurationSection LoadSection()
-    {
-        var environment =
-            Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ??
-            Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ??
-            "Production";
-
-        return new ConfigurationBuilder()
-            .SetBasePath(Directory.GetCurrentDirectory())
-            .AddJsonFile("appsettings.json", optional: true)
-            .AddJsonFile($"appsettings.{environment}.json", optional: true)
-            .Build()
-            .GetSection(SectionName);
-    }
-}
-```
-
-### این تغییر چه چیزی را عوض می‌کند؟
-
-- **نام متغیرها قابل تنظیم شد:** هر مقدار در بخش `Vault:EnvironmentVariables` می‌تواند نام واقعی متغیر محیطی را تغییر دهد. اگر کلیدی حذف یا خالی باشد، `Resolve` همان نام پیش‌فرض `VAULT_...` را برمی‌گرداند؛ پس رفتار پیش‌فرض نسبت به قبل تغییری نکرده است.
-- **`LoadSection` چگونه فایل را پیدا می‌کند:** محیط از `DOTNET_ENVIRONMENT` و در نبود آن از `ASPNETCORE_ENVIRONMENT` خوانده می‌شود (پیش‌فرض `Production`). سپس `appsettings.json` و `appsettings.{environment}.json` از مسیر جاری پردازش (`Directory.GetCurrentDirectory()`) بارگذاری می‌شوند. هر دو فایل `optional: true` هستند.
-- **ترتیب مقداردهی مهم است:** `Section` باید قبل از فیلدهای `Address` و بقیه تعریف شود، چون فیلدهای `static` به ترتیب متن مقداردهی می‌شوند و در غیر این صورت `Section` هنوز `null` است.
-- **فقط نام‌ها از فایل می‌آیند، نه مقدارها:** مقدار واقعی هر متغیر همچنان با `Environment.GetEnvironmentVariable` در کلاس Extension خوانده می‌شود. یعنی `Vault:EnvironmentVariables` فقط «نقشه‌ی نام‌ها» است.
-- **نام‌ها یک بار در طول عمر پردازش خوانده می‌شوند:** `static readonly` فقط بار اول مقداردهی می‌شود؛ تغییر `appsettings` و ری‌استارت‌نشدن سرویس، نام متغیرها را عوض نمی‌کند. همچنین چون `LoadSection` فقط دو فایل JSON را می‌خواند، متغیری مثل `Vault__EnvironmentVariables__Address` این بخش را بازنویسی نمی‌کند.
-- **پیش‌نیاز انتشار:** فایل‌های `appsettings*.json` باید در خروجی Build/Deploy کنار برنامه وجود داشته باشند و Working Directory پردازش همان مسیر باشد؛ وگرنه همه‌ی نام‌ها به پیش‌فرض برمی‌گردند.
-
-### سه گروه تنظیمات
-
-| گروه | کاربرد | نام‌های پیش‌فرض |
-|---|---|---|
-| Common | مقادیر پایه که Business و Secret از آن‌ها ارث می‌برند | `VAULT_ADDR`، `VAULT_PROJECT_ROOT_KEY`، `VAULT_BASEPATH`، `VAULT_MOUNT` |
-| Business | تنظیمات عادی برنامه (غیرحساس یا کم‌حساس) | `VAULT_BUSINESS_*` |
-| Secret | اطلاعات محرمانه با مسیر و دسترسی جداگانه | `VAULT_SECRET_*` |
-| General | رفتار اتصال و Reload | `VAULT_INSECURE`، `VAULT_RELOAD_ONCHANGE`، `VAULT_INTERVAL` |
-| Legacy | سازگاری با تنظیمات قدیمی | `VAULT_USERNAME`، `VAULT_PASSWORD`، `VAULT_SECRET` |
-
-## روش دوم (جدید): فایل JSON به‌صورت Embedded Resource
-
-روش اول برای هر سرویس به یک `appsettings.json` محلی (یا حداقل بخش `Vault:EnvironmentVariables` در آن) نیاز داشت. هدف روش دوم این است که **هیچ سرویسی برای این نام‌ها به `appsettings` محلی نیاز نداشته باشد** و نگاشت نام‌ها یک بار در پروژه‌ی Common تعریف شود.
-
-### ترتیب خواندن نام‌ها
-
-1. اگر متغیر محیطی `VAULT_NAMES_FILE` تنظیم شده و فایلی در آن مسیر وجود داشته باشد، همان فایل خارجی خوانده می‌شود (مناسب Docker و Kubernetes با ConfigMap).
-2. اگر نبود، Embedded Resource داخل DLL پروژه‌ی Common خوانده می‌شود.
-3. اگر آن هم نبود، پیش‌فرض‌های داخل کد استفاده می‌شوند.
-
-در هیچ حالتی استثنا پرتاب نمی‌شود، مگر JSON نامعتبر باشد. توجه کنید که فایل خارجی جایگزین کامل Embedded Resource می‌شود و با آن ادغام نمی‌شود؛ پس اگر فقط بخشی از کلیدها را در فایل خارجی بگذارید، بقیه‌ی کلیدها به پیش‌فرض‌های داخل کد برمی‌گردند.
-
-### کد کلاس
 
 ```csharp
 using System.Text.Json;
@@ -272,8 +101,7 @@ namespace Common.Vault;
 
 internal static class VaultEnvironmentVariables
 {
-    private const string ResourceName = "vault-environment-variables.json";
-    private const string FilePathVariable = "VAULT_NAMES_FILE";
+    private const string NamesJsonVariable = "VAULT_NAMES_JSON";
 
     // باید قبل از همه‌ی فیلدهای زیر تعریف شود، چون initializerها به ترتیب متن اجرا می‌شوند
     private static readonly IReadOnlyDictionary<string, string> Overrides = LoadOverrides();
@@ -414,170 +242,59 @@ internal static class VaultEnvironmentVariables
 
     private static IReadOnlyDictionary<string, string> LoadOverrides()
     {
-        var path = Environment.GetEnvironmentVariable(FilePathVariable);
+        var json = Environment.GetEnvironmentVariable(NamesJsonVariable);
 
-        using var stream = !string.IsNullOrWhiteSpace(path) && File.Exists(path)
-            ? File.OpenRead(path)
-            : typeof(VaultEnvironmentVariables).Assembly.GetManifestResourceStream(ResourceName);
+        return string.IsNullOrWhiteSpace(json)
+            ? new Dictionary<string, string>()
+            : Parse(json);
+    }
 
-        if (stream is null)
-        {
-            return new Dictionary<string, string>();
-        }
-
+    private static IReadOnlyDictionary<string, string> Parse(string json)
+    {
         var options = new JsonSerializerOptions
         {
             ReadCommentHandling = JsonCommentHandling.Skip,
             AllowTrailingCommas = true
         };
 
-        return JsonSerializer.Deserialize<Dictionary<string, string>>(stream, options)
+        return JsonSerializer.Deserialize<Dictionary<string, string>>(json, options)
                ?? new Dictionary<string, string>();
     }
 }
 ```
 
-### فایل JSON داخل پروژه‌ی Common
+### این تغییر چه چیزی را عوض می‌کند؟
 
-فایل `Vault/vault-environment-variables.json` را با نگاشت نام‌ها بسازید. حداقل نمونه:
+- **نام‌ها از `VAULT_NAMES_JSON` می‌آیند:** `LoadOverrides` اول مقدار `VAULT_NAMES_JSON` را با `Environment.GetEnvironmentVariable` می‌خواند. اگر تنظیم شده باشد، JSON را با `Parse` به دیکشنری تبدیل می‌کند. هر کلیدی که در این دیکشنری نباشد یا مقدارش خالی باشد، `Resolve` همان نام پیش‌فرض `VAULT_...` را برمی‌گرداند.
+- **در نبود `VAULT_NAMES_JSON` هیچ استثنایی پرتاب نمی‌شود:** اگر این متغیر تنظیم نشده یا خالی باشد، `Overrides` یک دیکشنری خالی می‌شود و همه‌ی نام‌ها پیش‌فرض می‌مانند.
+- **JSON نامعتبر عمداً استثنا می‌دهد:** اگر `VAULT_NAMES_JSON` مقدار نامعتبری داشته باشد، `JsonSerializer.Deserialize` در استارتاپ `JsonException` پرتاب می‌کند تا خطا زود دیده شود. با `ReadCommentHandling = JsonCommentHandling.Skip` و `AllowTrailingCommas = true` کامنت‌ها و کاماهای اضافه‌ی انتهایی در JSON پذیرفته می‌شوند.
+- **ترتیب مقداردهی مهم است:** `Overrides` باید قبل از فیلدهای `Address` و بقیه تعریف شود، چون فیلدهای `static` به ترتیب متن مقداردهی می‌شوند و در غیر این صورت `Overrides` هنوز `null` است.
+- **فقط نام‌ها از JSON می‌آیند، نه مقدارها:** مقدار واقعی هر متغیر همچنان با `Environment.GetEnvironmentVariable` در کلاس Extension خوانده می‌شود. یعنی `VAULT_NAMES_JSON` فقط «نقشه‌ی نام‌ها» است.
+- **نام‌ها یک بار در طول عمر پردازش خوانده می‌شوند:** `static readonly` فقط بار اول مقداردهی می‌شود؛ تغییر ConfigMap بدون ری‌استارت‌شدن Pod، نام متغیرها را عوض نمی‌کند.
+- **ترتیب اولویت:** `VAULT_NAMES_JSON` ← پیش‌فرض داخل کد.
 
-```json
-{
-  "ProjectRootKey": "VAULT_PROJECT_ROOT_KEY",
-  "Address": "VAULT_ADDR"
-}
-```
+### جریان کار DevOps
 
-هر کلیدی که در این فایل نباشد، از پیش‌فرض داخل کد استفاده می‌کند. چون `ReadCommentHandling` روی `Skip` و `AllowTrailingCommas` فعال است، می‌توانید در این فایل کامنت هم بگذارید.
+1. DevOps در ریپوی deploy فایل `values.yaml` را ویرایش می‌کند و نام‌ها را در `VAULT_NAMES_JSON` (و در صورت نیاز نام متغیرهای محیطی متناظر) تغییر می‌دهد.
+2. تغییر commit و push می‌شود.
+3. Argo CD تغییر را sync می‌کند و ConfigMap به‌روز می‌شود. اگر Automated Sync فعال باشد، Argo CD با تشخیص اختلاف بین Git و کلاستر خودش sync را انجام می‌دهد؛ در غیر این صورت sync دستی انجام می‌شود.
+4. چون نام‌ها فقط یک بار در استارتاپ خوانده می‌شوند، Pod باید ری‌استارت شود. طبق مستندات Kubernetes، ConfigMapهایی که به‌صورت متغیر محیطی مصرف می‌شوند به‌صورت خودکار به‌روز نمی‌شوند و به ری‌استارت Pod نیاز دارند.
 
-### تعریف Embedded Resource در csproj
+> نکته‌ی «باید بررسی شود»: مشخص نیست چارت deploy با تغییر ConfigMap به‌صورت خودکار rollout را انجام می‌دهد یا نه؛ این رفتار به خود چارت بستگی دارد و در اینجا درباره‌ی schema آن حدسی زده نمی‌شود. اگر چارت این کار را انجام نمی‌دهد، راه‌حل‌های احتمالی، ری‌استارت دستی Deployment (مثلاً با `kubectl rollout restart`) یا افزودن یک checksum annotation از محتوای ConfigMap به Pod template است تا تغییر ConfigMap باعث rollout شود.
 
-ساده‌ترین حالت:
+### گروه‌های تنظیمات
 
-```xml
-<ItemGroup>
-  <EmbeddedResource Include="Vault\vault-environment-variables.json"
-                    LogicalName="vault-environment-variables.json" />
-</ItemGroup>
-```
-
-`LogicalName` باید دقیقاً برابر `ResourceName` در کد (`vault-environment-variables.json`) باشد، چون کد با همین نام Resource را از Assembly می‌خواند.
-
-### نسخه‌ی Pipeline با MSBuild Property
-
-اگر می‌خواهید در Pipeline یک فایل مرکزی از مسیر دیگری به همه‌ی سرویس‌ها تزریق شود، مسیر را با Property `VaultNamesFile` بدهید:
-
-```xml
-<PropertyGroup>
-  <VaultNamesFile Condition="'$(VaultNamesFile)' == ''">Vault\vault-environment-variables.json</VaultNamesFile>
-</PropertyGroup>
-
-<ItemGroup>
-  <EmbeddedResource Include="$(VaultNamesFile)"
-                    LogicalName="vault-environment-variables.json"
-                    Condition="Exists('$(VaultNamesFile)')" />
-</ItemGroup>
-```
-
-در حالت عادی همان فایل محلی پروژه Embed می‌شود و در Pipeline می‌توانید مسیر فایل مرکزی را جایگزین کنید:
-
-```bash
-dotnet build -p:VaultNamesFile=/path/to/vault-environment-variables.json
-```
-
-اگر مسیر داده‌شده وجود نداشته باشد، به‌خاطر شرط `Exists` هیچ Resource ای Embed نمی‌شود و کد بدون خطا به پیش‌فرض‌های داخل کد برمی‌گردد.
-
-### Kubernetes: ConfigMap و Deployment
-
-فایل نام‌ها را در ConfigMap قرار دهید و با Volume به کانتینر بدهید؛ سپس مسیر آن را با `VAULT_NAMES_FILE` معرفی کنید:
-
-```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: vault-names
-data:
-  vault-environment-variables.json: |
-    {
-      "Address": "VAULT_ADDR",
-      "ProjectRootKey": "VAULT_PROJECT_ROOT_KEY",
-      "BasePath": "VAULT_BASEPATH",
-      "Mount": "VAULT_MOUNT",
-      "Secret": "VAULT_SECRET",
-      "Username": "VAULT_USERNAME",
-      "Password": "VAULT_PASSWORD",
-      "BusinessAddress": "VAULT_BUSINESS_ADDR",
-      "BusinessMount": "VAULT_BUSINESS_MOUNT",
-      "BusinessBasePath": "VAULT_BUSINESS_BASEPATH",
-      "BusinessAuthMount": "VAULT_BUSINESS_AUTH_MOUNT",
-      "BusinessUsername": "VAULT_BUSINESS_USERNAME",
-      "BusinessPassword": "VAULT_BUSINESS_PASSWORD",
-      "BusinessToken": "VAULT_BUSINESS_TOKEN",
-      "SecretAddress": "VAULT_SECRET_ADDR",
-      "SecretMount": "VAULT_SECRET_MOUNT",
-      "SecretBasePath": "VAULT_SECRET_BASEPATH",
-      "SecretAuthMount": "VAULT_SECRET_AUTH_MOUNT",
-      "SecretUsername": "VAULT_SECRET_USERNAME",
-      "SecretPassword": "VAULT_SECRET_PASSWORD",
-      "SecretToken": "VAULT_SECRET_TOKEN",
-      "Insecure": "VAULT_INSECURE",
-      "ReloadOnChange": "VAULT_RELOAD_ONCHANGE",
-      "Interval": "VAULT_INTERVAL"
-    }
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: worker
-spec:
-  template:
-    spec:
-      containers:
-        - name: worker
-          image: my-worker:latest
-          env:
-            - name: VAULT_NAMES_FILE
-              value: /app/config/vault-environment-variables.json
-          volumeMounts:
-            - name: vault-names
-              mountPath: /app/config
-              readOnly: true
-      volumes:
-        - name: vault-names
-          configMap:
-            name: vault-names
-```
-
-### Docker و docker-compose
-
-در Dockerfile می‌توانید فایل را داخل Image کپی کنید و مسیرش را با `ENV` تنظیم کنید:
-
-```dockerfile
-FROM mcr.microsoft.com/dotnet/aspnet:8.0
-WORKDIR /app
-COPY publish/ .
-COPY vault-environment-variables.json /app/config/vault-environment-variables.json
-ENV VAULT_NAMES_FILE=/app/config/vault-environment-variables.json
-ENTRYPOINT ["dotnet", "MyService.dll"]
-```
-
-یا در `docker-compose.yml` فایل را از بیرون Mount کنید:
-
-```yaml
-services:
-  worker:
-    image: my-worker:latest
-    environment:
-      VAULT_NAMES_FILE: /app/config/vault-environment-variables.json
-    volumes:
-      - ./vault-environment-variables.json:/app/config/vault-environment-variables.json:ro
-```
-
-> نکته: `Overrides` هم مثل روش اول یک بار در شروع پردازش خوانده می‌شود. اگر فایل ConfigMap را در Kubernetes تغییر دهید، تا زمانی که Pod/سرویس ری‌استارت نشود مقدار جدید خوانده نمی‌شود.
+| گروه | کاربرد | نام‌های پیش‌فرض |
+|---|---|---|
+| Common | مقادیر پایه که Business و Secret از آن‌ها ارث می‌برند | `VAULT_ADDR`، `VAULT_PROJECT_ROOT_KEY`، `VAULT_BASEPATH`، `VAULT_MOUNT` |
+| Business | تنظیمات عادی برنامه (غیرحساس یا کم‌حساس) | `VAULT_BUSINESS_*` |
+| Secret | اطلاعات محرمانه با مسیر و دسترسی جداگانه | `VAULT_SECRET_*` |
+| General | رفتار اتصال و Reload | `VAULT_INSECURE`، `VAULT_RELOAD_ONCHANGE`، `VAULT_INTERVAL` |
+| Legacy | سازگاری با تنظیمات قدیمی | `VAULT_USERNAME`، `VAULT_PASSWORD`، `VAULT_SECRET` |
 
 ## بخش دوم: کلاس Extension برای اتصال به Vault
 
-این کلاس یک Extension روی `IHostBuilder` تعریف می‌کند که دو Configuration Provider به سیستم اضافه می‌کند: یکی برای Business و یکی برای Secret. همچنین در صورت فعال بودن Reload، سرویس `VaultChangeWatcher` را ثبت می‌کند. توجه کنید که این کلاس در هر دو روش تغییری نکرده و همچنان نام‌ها را از کلاس `VaultEnvironmentVariables` می‌خواند؛ فقط منبع آن نام‌ها در روش اول فایل‌های `appsettings` و در روش دوم فایل JSON خارجی یا Embedded Resource است.
+این کلاس یک Extension روی `IHostBuilder` تعریف می‌کند که دو Configuration Provider به سیستم اضافه می‌کند: یکی برای Business و یکی برای Secret. همچنین در صورت فعال بودن Reload، سرویس `VaultChangeWatcher` را ثبت می‌کند. این کلاس نام‌ها را از کلاس `VaultEnvironmentVariables` می‌خواند و خودش تغییری نکرده است.
 
 ```csharp
 using System.Security.Authentication;
@@ -865,11 +582,11 @@ var app = builder.Build();
 app.Run();
 ```
 
-نکته‌ی مهم: کد مقادیر را مستقیم از `Environment.GetEnvironmentVariable` می‌خواند، نه از `IConfiguration`. پس متغیرها باید واقعاً در محیط پردازش (Process) وجود داشته باشند؛ یعنی از طریق `launchSettings.json`، Docker، Kubernetes یا ابزار Deployment تزریق شوند.
+نکته‌ی مهم: کد مقادیر را مستقیم از `Environment.GetEnvironmentVariable` می‌خواند، نه از `IConfiguration`. پس متغیرها باید واقعاً در محیط پردازش (Process) وجود داشته باشند؛ یعنی از طریق `launchSettings.json`، Kubernetes یا ابزار Deployment تزریق شوند.
 
-## نمونه‌ی تنظیمات محیطی (ConfigMap)
+## نمونه‌ی ConfigMap
 
-نمونه‌ی زیر متغیرها را برای یک Worker در محیط Beta تعریف می‌کند:
+نمونه‌ی کامل `configs` برای یک Worker در محیط Beta؛ همان نمونه‌ای که در بخش `values.yaml` دیدیم، این بار یک‌جا و با همه‌ی مقدارهای مهم:
 
 ```yaml
 configs:
@@ -877,15 +594,41 @@ configs:
     configType: configMap
     mountType: env
     data:
-      VAULT_ADDR: "https://betavault.local:8200"
+      VAULT_NAMES_JSON: |
+        {
+          "Address": "VAULT_ADDR",
+          "ProjectRootKey": "VAULT_PROJECT_ROOT_KEY",
+          "BasePath": "VAULT_BASEPATH",
+          "Mount": "VAULT_MOUNT",
+          "Secret": "VAULT_SECRET",
+          "Username": "VAULT_USERNAME",
+          "Password": "VAULT_PASSWORD",
+          "BusinessAddress": "VAULT_BUSINESS_ADDR",
+          "BusinessMount": "VAULT_BUSINESS_MOUNT",
+          "BusinessBasePath": "VAULT_BUSINESS_BASEPATH",
+          "BusinessAuthMount": "VAULT_BUSINESS_AUTH_MOUNT",
+          "BusinessUsername": "VAULT_BUSINESS_USERNAME",
+          "BusinessPassword": "VAULT_BUSINESS_PASSWORD",
+          "BusinessToken": "VAULT_BUSINESS_TOKEN",
+          "SecretAddress": "VAULT_SECRET_ADDR",
+          "SecretMount": "VAULT_SECRET_MOUNT",
+          "SecretBasePath": "VAULT_SECRET_BASEPATH",
+          "SecretAuthMount": "VAULT_SECRET_AUTH_MOUNT",
+          "SecretUsername": "VAULT_SECRET_USERNAME",
+          "SecretPassword": "VAULT_SECRET_PASSWORD",
+          "SecretToken": "VAULT_SECRET_TOKEN",
+          "Insecure": "VAULT_INSECURE",
+          "ReloadOnChange": "VAULT_RELOAD_ONCHANGE",
+          "Interval": "VAULT_INTERVAL"
+        }
+      VAULT_ADDR: "https://vault.example.local:8200"
       VAULT_PROJECT_ROOT_KEY: "company"
       VAULT_BASEPATH: "My/Prj/Worker/AppSettings"
       VAULT_SECRET_BASEPATH: "secrets/My/Prj/Worker/AppSettings"
       VAULT_MOUNT: "userpass"
       VAULT_USERNAME: "vault-viewer"
-      VAULT_PASSWORD: "pass"
+      VAULT_PASSWORD: "<از Secret بیاید>"
       VAULT_INSECURE: "true"
-      VAULT_RELOAD_ONCHANGE: "true"
       VAULT_INTERVAL: "1800"
       ASPNETCORE_ENVIRONMENT: "Beta"
 ```
@@ -893,12 +636,13 @@ configs:
 در این نمونه:
 
 - Mount اصلی `company` است و هر دو مسیر Business و Secret زیر آن قرار دارند.
-- احراز هویت با متغیرهای Legacy (`VAULT_USERNAME`/`VAULT_PASSWORD`) تنظیم شده که برای Business به‌عنوان Fallback عمل می‌کند و Secret هم همان را به ارث می‌برد.
-- `VAULT_INSECURE=true` برای سرور Beta با Certificate خودامضا لازم است.
-- `VAULT_RELOAD_ONCHANGE=true` سرویس `VaultChangeWatcher` را فعال می‌کند و `VAULT_INTERVAL=1800` فاصله‌ی بررسی تغییرات را نیم ساعت می‌کند. بدون `VAULT_RELOAD_ONCHANGE=true` مقدار `VAULT_INTERVAL` اثری ندارد و Watcher ثبت نمی‌شود.
-- `ASPNETCORE_ENVIRONMENT=Beta` باعث می‌شود `LoadSection` فایل `appsettings.Beta.json` را هم بارگذاری کند؛ پس اگر نام متغیرها را در آن فایل تغییر داده باشید، کلیدهای این ConfigMap هم باید با همان نام‌های جدید هماهنگ باشند. در غیر این صورت نام‌های پیش‌فرض `VAULT_*` استفاده می‌شوند.
+- `VAULT_NAMES_JSON` همه‌ی نام‌ها را تعریف کرده است؛ اگر نامی در آن نبود، همان نام پیش‌فرض `VAULT_...` استفاده می‌شد.
+- احراز هویت با متغیرهای Legacy (`VAULT_USERNAME`/`VAULT_PASSWORD`) تنظیم شده که برای Business به‌عنوان Fallback عمل می‌کند و Secret هم همان را به ارث می‌برد. این دو مقدار باید از `Secret` بیایند، نه ConfigMap؛ مقدار `VAULT_PASSWORD` در نمونه جای‌نگهدار است.
+- `VAULT_INSECURE=true` برای سرور Beta با Certificate خودامضا لازم است؛ آن را فقط در محیط‌های غیرProduction فعال کنید.
+- `VAULT_INTERVAL=1800` فاصله‌ی بررسی تغییرات را نیم ساعت می‌کند، اما بدون `VAULT_RELOAD_ONCHANGE=true` اثری ندارد و Watcher ثبت نمی‌شود. این متغیر اختیاری است و فقط در صورت نیاز Reload باید اضافه شود.
+- `ASPNETCORE_ENVIRONMENT=Beta` فقط محیط اجرای برنامه را مشخص می‌کند و در این روش نام متغیرها از `VAULT_NAMES_JSON` می‌آید.
 
-> هشدار امنیتی: رمز عبور را در ConfigMap معمولی (که به‌صورت متن ساده در کلاستر ذخیره می‌شود) قرار ندهید. این مقادیر را در Secret کلاستر یا سیستم مدیریت Secret نگه دارید و فقط به‌صورت متغیر محیطی تزریق کنید. مقدار `VAULT_INSECURE=true` را هم فقط در محیط‌های غیرProduction با Certificate خودامضا فعال کنید.
+> هشدار امنیتی: رمز عبور و نام کاربری Vault را در ConfigMap معمولی (که به‌صورت متن ساده در کلاستر ذخیره می‌شود) قرار ندهید. این مقادیر را در `Secret` کلاستر یا سیستم مدیریت Secret نگه دارید و فقط به‌صورت متغیر محیطی تزریق کنید.
 
 ## آماده‌سازی سمت Vault
 
@@ -914,7 +658,7 @@ vault secrets enable -path=company -version=2 kv
 vault auth enable userpass
 
 vault write auth/userpass/users/vault-viewer \
-  password='pass' \
+  password='<password>' \
   policies='worker-read'
 ```
 
@@ -930,7 +674,7 @@ vault kv put company/secrets/My/Prj/Worker/AppSettings \
   JwtSigningKey="..."
 ```
 
-داده‌ی هر مسیر در Vault باید یک JSON object باشد. برای کلیدهای تودرتو (مثل بخش `Jwt` در `appsettings.json`) می‌توانید همان ساختار تودرتو را در JSON قرار دهید؛ این پکیج ساختار تودرتو را به کلیدهای Configuration تبدیل می‌کند:
+داده‌ی هر مسیر در Vault باید یک JSON object باشد. برای کلیدهای تودرتو (مثل بخش `Jwt` در تنظیمات برنامه) می‌توانید همان ساختار تودرتو را در JSON قرار دهید؛ این پکیج ساختار تودرتو را به کلیدهای Configuration تبدیل می‌کند:
 
 ```json
 {
@@ -968,20 +712,44 @@ path "company/metadata/secrets/My/Prj/Worker/AppSettings" {
 
 | پیام خطا | علت | راه‌حل |
 |---|---|---|
-| `Environment variable 'VAULT_ADDR' is not configured.` | متغیر مشترک یا اختصاصی آدرس تنظیم نشده | `VAULT_ADDR` یا `VAULT_BUSINESS_ADDR`/`VAULT_SECRET_ADDR` را تنظیم کنید |
+| `Environment variable 'VAULT_ADDR' is not configured.` | متغیر مشترک یا اختصاصی آدرس تنظیم نشده (نام داخل پیام، نام واقعی پس از اعمال `VAULT_NAMES_JSON` است) | `VAULT_ADDR` یا `VAULT_BUSINESS_ADDR`/`VAULT_SECRET_ADDR` را تنظیم کنید |
 | `Both '...USERNAME' and '...PASSWORD' must be provided.` | فقط یکی از نام کاربری یا رمز تنظیم شده | هر دو را تنظیم کنید یا به‌جای آن Token بدهید |
+| `JsonException` در استارتاپ | مقدار `VAULT_NAMES_JSON` نامعتبر است | JSON را اصلاح کنید؛ نامعتبر بودن عمداً استثنا می‌دهد تا زود دیده شود |
 | `Environment variable 'VAULT_INSECURE' must be a valid boolean.` | مقدار غیر از `true`/`false` | مقدار را `true` یا `false` بگذارید |
 | `Environment variable 'VAULT_INTERVAL' must be a positive integer.` | مقدار صفر، منفی یا غیرعددی | یک عدد صحیح مثبت مثل `180` بگذارید |
 | خطای Certificate / TLS | سرور Vault گواهی خودامضا دارد | در محیط غیرProduction مقدار `VAULT_INSECURE=true` را تنظیم کنید |
 | خطای 403 هنگام خواندن | Policy کاربر مسیر را پوشش نمی‌دهد | دسترسی `read` روی `data` و `metadata` همان مسیر را اضافه کنید |
 | تغییرات Vault اعمال نمی‌شود | `VAULT_RELOAD_ONCHANGE` فعال نیست یا سرویس مقدار را یک بار خوانده | Reload را فعال کنید و از `IOptionsMonitor`/`IOptionsSnapshot` استفاده کنید |
+| تغییر نام‌ها اعمال نمی‌شود | Pod پس از تغییر ConfigMap ری‌استارت نشده یا نام متغیر محیطی با JSON هماهنگ نیست | Pod را ری‌استارت کنید و نام‌ها را در `VAULT_NAMES_JSON` و متغیرهای محیطی یکسان کنید |
+
+## محدودیت‌ها
+
+- `VAULT_NAMES_JSON` خودش یک نام ثابت در کد است؛ تغییر همین یک نام نیاز به تغییر کد و بیلد دوباره دارد.
+- خطای تایپی در کلید JSON بی‌صدا نادیده گرفته می‌شود و نام پیش‌فرض همان فیلد استفاده می‌شود؛ مثلاً نوشتن `"Pasword"` به‌جای `"Password"` باعث می‌شود `VAULT_PASSWORD` پیش‌فرض باقی بماند.
+- نام‌ها فقط یک بار در استارتاپ خوانده می‌شوند؛ تغییر `values.yaml` و ConfigMap بدون ری‌استارت Pod روی پردازش در حال اجرا اثری ندارد.
+- فقط نام متغیرها قابل تغییر است، نه مقدارشان؛ مقدارها همچنان از متغیرهای محیطی خوانده می‌شوند.
+- پشتیبانی چارت deploy از مقدار چندخطی (`|`) برای `VAULT_NAMES_JSON` باید تست شود. اگر چارت یا مسیر پردازش آن، این مقدار را درست به ConfigMap منتقل نمی‌کند، جایگزین، نوشتن همان JSON به‌صورت تک‌خطی است.
 
 ## جمع‌بندی
 
 این ساختار سه مزیت اصلی دارد:
 
-1. **پیکربندی بدون کد**: تغییر آدرس، Mount، مسیر، روش احراز هویت و حتی نام متغیرهای محیطی فقط با تغییر `appsettings`، فایل JSON یا متغیرهای محیطی انجام می‌شود.
+1. **پیکربندی بدون کد**: تغییر آدرس، Mount، مسیر، روش احراز هویت و نام متغیرهای محیطی فقط با تغییر `values.yaml` در ریپوی deploy و متغیرهای محیطی انجام می‌شود؛ بدون تغییر کد یا بیلد دوباره. نام‌ها از کد به ریپوی deploy منتقل شده‌اند و تنها یک نام ثابت (`VAULT_NAMES_JSON`) در کد باقی مانده است.
 2. **تفکیک Business از Secret**: هر گروه مسیر، Mount و حتی اعتبارنامه‌ی مستقل دارد و می‌توان دسترسی‌ها را با Policy دقیق محدود کرد.
 3. **سازگاری و انعطاف**: متغیرهای Legacy و Fallback باعث می‌شوند مهاجرت از تنظیمات قبلی بدون شکستن سرویس‌های موجود انجام شود.
 
 اگر می‌خواهید امنیت را یک قدم بالاتر ببرید، به‌جای `UserPass` با رمز ثابت، از روش‌های مبتنی بر Token کوتاه‌عمر یا AppRole استفاده کنید و رمزها را از ConfigMap به Secret کلاستر منتقل کنید.
+
+## منابع
+
+- [Environment.GetEnvironmentVariable — Microsoft Learn](https://learn.microsoft.com/en-us/dotnet/api/system.environment.getenvironmentvariable)
+- [JsonSerializerOptions — Microsoft Learn](https://learn.microsoft.com/en-us/dotnet/api/system.text.json.jsonserializeroptions)
+- [JsonSerializer.Deserialize — Microsoft Learn](https://learn.microsoft.com/en-us/dotnet/api/system.text.json.jsonserializer.deserialize)
+- [JsonCommentHandling — Microsoft Learn](https://learn.microsoft.com/en-us/dotnet/api/system.text.json.jsoncommenthandling)
+- [ConfigMaps — Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/)
+- [Secrets — Kubernetes](https://kubernetes.io/docs/concepts/configuration/secret/)
+- [Automated Sync Policy — Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
+- [Sync Options — Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
+- [Key/Value v2 — HashiCorp Vault](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2)
+- [Userpass — HashiCorp Vault](https://developer.hashicorp.com/vault/docs/auth/userpass)
+- [VaultSharp.Extensions.Configuration — NuGet](https://www.nuget.org/packages/VaultSharp.Extensions.Configuration)
