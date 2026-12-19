@@ -115,12 +115,12 @@ internal static class VaultEnvironmentVariables
     public static readonly string Address = Resolve(nameof(Address), "VAULT_ADDR");
 
     // نام KV Mount Point اصلی
-    // [Required] برای پروژه: amsv2
+    // [Required] برای پروژه: myv2
     public static readonly string ProjectRootKey = Resolve(nameof(ProjectRootKey), "VAULT_PROJECT_ROOT_KEY");
 
     // مسیر اصلی تنظیمات برنامه در Vault
     // [Required] اگر BasePath اختصاصی تعریف نشده باشد.
-    // مثال: AssetManagement/fund-hub/backofficetwin/Appsetings
+    // مثال: My/Prj1/Test/Appsetings
     public static readonly string BasePath = Resolve(nameof(BasePath), "VAULT_BASEPATH");
 
     // نام Auth Method Mount پیش‌فرض
