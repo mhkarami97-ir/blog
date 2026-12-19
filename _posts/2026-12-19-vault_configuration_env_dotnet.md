@@ -1,6 +1,6 @@
 ---
 title: "پیکربندی Vault در .NET با متغیرهای محیطی؛ تفکیک Business و Secret و بارگذاری خودکار"
-description: "روش استفاده از HashiCorp Vault در پروژه‌های .NET با VaultSharp.Extensions.Configuration: مدیریت متغیرهای محیطی، تفکیک تنظیمات Business و Secret، احراز هویت UserPass و Token، بارگذاری مجدد خودکار و نمونه ConfigMap."
+description: "روش استفاده از HashiCorp Vault در پروژه‌های .NET با VaultSharp.Extensions.Configuration: نگاشت نام متغیرهای محیطی از appsettings، تفکیک تنظیمات Business و Secret، احراز هویت UserPass و Token، بارگذاری مجدد خودکار و نمونه ConfigMap."
 categories: [dotnet, security, devops]
 tags: [vault, dotnet, configuration, secrets-management, userpass, vaultsharp, configmap, env]
 ---
@@ -12,7 +12,7 @@ tags: [vault, dotnet, configuration, secrets-management, userpass, vaultsharp, c
 - بعضی محیط‌ها فقط `Username/Password` دارند و بعضی فقط `Token`.
 - باید بتوان بدون ری‌استارت کردن سرویس، تغییرات Vault را دریافت کرد.
 
-در این نوشته یک پیاده‌سازی کامل و قابل استفاده را مرور می‌کنیم که همه‌ی این موارد را با **متغیرهای محیطی** مدیریت می‌کند. کد به دو بخش تقسیم شده است: کلاس ثابت‌های نام متغیرها و کلاس Extension برای اتصال Vault به `IHostBuilder`.
+در این نوشته یک پیاده‌سازی کامل و قابل استفاده را مرور می‌کنیم که همه‌ی این موارد را با **متغیرهای محیطی** مدیریت می‌کند و حتی نام همین متغیرها هم از `appsettings.json` قابل تنظیم است. کد به دو بخش تقسیم شده است: کلاس نگاشت نام متغیرها و کلاس Extension برای اتصال Vault به `IHostBuilder`.
 
 ## پیش‌نیازها
 
@@ -26,47 +26,91 @@ dotnet add package VaultSharp.Extensions.Configuration
 
 > نکته: این پکیج روی VaultSharp ساخته شده و از KV2 پشتیبانی می‌کند. طبق مستندات آن، مسیر خواندن هر کلید به شکل `{mount}/{basePath}` است و برای تشخیص تغییرات، نسخه‌ی متادیتای کلید را بررسی می‌کند؛ پس کاربر Vault باید علاوه بر `data` به `metadata` هم دسترسی خواندن داشته باشد.
 
-## بخش اول: تعریف نام متغیرهای محیطی
+## بخش اول: نگاشت نام متغیرهای محیطی از روی Configuration
 
-به‌جای پراکنده‌کردن رشته‌های `"VAULT_..."` در کد، همه‌ی نام‌ها در یک کلاس `static` با کامنت‌های مستند جمع شده‌اند. این کار از غلط املایی جلوگیری می‌کند و مرجع واحدی برای مستندسازی و تنظیمات Deployment می‌سازد.
+در نسخه‌ی قبلی، نام متغیرهای محیطی به‌صورت `const string` داخل کد ثابت بود. مشکل اینجاست که اگر در یک محیط نام متغیرها متفاوت باشد (مثلاً در یک کلاستر از پیشوند دیگری استفاده شود)، باید کد را تغییر می‌دادیم. در نسخه‌ی جدید، این نام‌ها از بخش `Vault:EnvironmentVariables` در `appsettings.json` خوانده می‌شوند و اگر کلیدی در فایل نبود، همان نام پیش‌فرض `VAULT_...` استفاده می‌شود.
+
+### تنظیمات در appsettings.json
+
+```json
+{
+  "Vault": {
+    "EnvironmentVariables": {
+      "Address": "VAULT_ADDR",
+      "ProjectRootKey": "VAULT_PROJECT_ROOT_KEY",
+      "BasePath": "VAULT_BASEPATH",
+      "Mount": "VAULT_MOUNT",
+      "Secret": "VAULT_SECRET",
+      "Username": "VAULT_USERNAME",
+      "Password": "VAULT_PASSWORD",
+      "BusinessAddress": "VAULT_BUSINESS_ADDR",
+      "BusinessMount": "VAULT_BUSINESS_MOUNT",
+      "BusinessBasePath": "VAULT_BUSINESS_BASEPATH",
+      "BusinessAuthMount": "VAULT_BUSINESS_AUTH_MOUNT",
+      "BusinessUsername": "VAULT_BUSINESS_USERNAME",
+      "BusinessPassword": "VAULT_BUSINESS_PASSWORD",
+      "BusinessToken": "VAULT_BUSINESS_TOKEN",
+      "SecretAddress": "VAULT_SECRET_ADDR",
+      "SecretMount": "VAULT_SECRET_MOUNT",
+      "SecretBasePath": "VAULT_SECRET_BASEPATH",
+      "SecretAuthMount": "VAULT_SECRET_AUTH_MOUNT",
+      "SecretUsername": "VAULT_SECRET_USERNAME",
+      "SecretPassword": "VAULT_SECRET_PASSWORD",
+      "SecretToken": "VAULT_SECRET_TOKEN",
+      "Insecure": "VAULT_INSECURE",
+      "ReloadOnChange": "VAULT_RELOAD_ONCHANGE",
+      "Interval": "VAULT_INTERVAL"
+    }
+  }
+}
+```
+
+### کلاس نگاشت
 
 ```csharp
+using Microsoft.Extensions.Configuration;
+
 namespace Common.Vault;
 
 internal static class VaultEnvironmentVariables
 {
+    private const string SectionName = "Vault:EnvironmentVariables";
+
+    // باید قبل از همه‌ی فیلدهای زیر تعریف شود، چون initializerها به ترتیب متن اجرا می‌شوند
+    private static readonly IConfigurationSection Section = LoadSection();
+
     // ==========================================
     // Common Vault Configuration
     // ==========================================
 
     // آدرس سرور Vault
     // [Required] اگر آدرس اختصاصی Business و Secret تنظیم نشده باشد.
-    public const string Address = "VAULT_ADDR";
+    public static readonly string Address = Resolve(nameof(Address), "VAULT_ADDR");
 
     // نام KV Mount Point اصلی
     // [Required] برای پروژه: amsv2
-    public const string ProjectRootKey = "VAULT_PROJECT_ROOT_KEY";
+    public static readonly string ProjectRootKey = Resolve(nameof(ProjectRootKey), "VAULT_PROJECT_ROOT_KEY");
 
     // مسیر اصلی تنظیمات برنامه در Vault
     // [Required] اگر BasePath اختصاصی تعریف نشده باشد.
     // مثال: AssetManagement/fund-hub/backofficetwin/Appsetings
-    public const string BasePath = "VAULT_BASEPATH";
+    public static readonly string BasePath = Resolve(nameof(BasePath), "VAULT_BASEPATH");
 
     // نام Auth Method Mount پیش‌فرض
     // [Optional] مقدار پیش‌فرض: userpass
-    public const string Mount = "VAULT_MOUNT";
+    public static readonly string Mount = Resolve(nameof(Mount), "VAULT_MOUNT");
 
     // توکن احراز هویت قدیمی
     // [Legacy] فقط برای سازگاری با تنظیمات قبلی
-    public const string Secret = "VAULT_SECRET";
+    public static readonly string Secret = Resolve(nameof(Secret), "VAULT_SECRET");
 
     // نام کاربری احراز هویت قدیمی
     // [Legacy] فقط برای سازگاری با تنظیمات قبلی
-    public const string Username = "VAULT_USERNAME";
+    public static readonly string Username = Resolve(nameof(Username), "VAULT_USERNAME");
 
     // رمز عبور احراز هویت قدیمی
     // [Legacy] فقط برای سازگاری با تنظیمات قبلی
-    public const string Password = "VAULT_PASSWORD";
+    public static readonly string Password = Resolve(nameof(Password), "VAULT_PASSWORD");
 
     // ==========================================
     // Business Configuration
@@ -74,31 +118,31 @@ internal static class VaultEnvironmentVariables
 
     // آدرس اختصاصی Vault برای Business
     // [Optional] در صورت عدم تنظیم، از VAULT_ADDR استفاده می‌شود.
-    public const string BusinessAddress = "VAULT_BUSINESS_ADDR";
+    public static readonly string BusinessAddress = Resolve(nameof(BusinessAddress), "VAULT_BUSINESS_ADDR");
 
     // نام KV Mount Point اختصاصی Business
     // [Optional] در صورت عدم تنظیم، از VAULT_PROJECT_ROOT_KEY استفاده می‌شود.
-    public const string BusinessMount = "VAULT_BUSINESS_MOUNT";
+    public static readonly string BusinessMount = Resolve(nameof(BusinessMount), "VAULT_BUSINESS_MOUNT");
 
     // مسیر تنظیمات Business
     // [Optional] در صورت عدم تنظیم، از VAULT_BASEPATH استفاده می‌شود.
-    public const string BusinessBasePath = "VAULT_BUSINESS_BASEPATH";
+    public static readonly string BusinessBasePath = Resolve(nameof(BusinessBasePath), "VAULT_BUSINESS_BASEPATH");
 
     // نام Auth Method Mount برای Business
     // [Optional] مقدار پیش‌فرض: userpass
-    public const string BusinessAuthMount = "VAULT_BUSINESS_AUTH_MOUNT";
+    public static readonly string BusinessAuthMount = Resolve(nameof(BusinessAuthMount), "VAULT_BUSINESS_AUTH_MOUNT");
 
     // نام کاربری احراز هویت Business
     // [Required] در صورت استفاده از روش UserPass
-    public const string BusinessUsername = "VAULT_BUSINESS_USERNAME";
+    public static readonly string BusinessUsername = Resolve(nameof(BusinessUsername), "VAULT_BUSINESS_USERNAME");
 
     // رمز عبور احراز هویت Business
     // [Required] در صورت استفاده از روش UserPass
-    public const string BusinessPassword = "VAULT_BUSINESS_PASSWORD";
+    public static readonly string BusinessPassword = Resolve(nameof(BusinessPassword), "VAULT_BUSINESS_PASSWORD");
 
     // توکن احراز هویت Business
     // [Alternative] جایگزین Username و Password
-    public const string BusinessToken = "VAULT_BUSINESS_TOKEN";
+    public static readonly string BusinessToken = Resolve(nameof(BusinessToken), "VAULT_BUSINESS_TOKEN");
 
     // ==========================================
     // Secret Configuration
@@ -106,32 +150,32 @@ internal static class VaultEnvironmentVariables
 
     // آدرس اختصاصی Vault برای Secret
     // [Optional] در صورت عدم تنظیم، از VAULT_ADDR استفاده می‌شود.
-    public const string SecretAddress = "VAULT_SECRET_ADDR";
+    public static readonly string SecretAddress = Resolve(nameof(SecretAddress), "VAULT_SECRET_ADDR");
 
     // نام KV Mount Point اختصاصی Secret
     // [Optional] در صورت عدم تنظیم، از VAULT_PROJECT_ROOT_KEY استفاده می‌شود.
-    public const string SecretMount = "VAULT_SECRET_MOUNT";
+    public static readonly string SecretMount = Resolve(nameof(SecretMount), "VAULT_SECRET_MOUNT");
 
     // مسیر تنظیمات Secret
     // [Optional] پیش‌فرض: secrets/{VAULT_BASEPATH}
-    public const string SecretBasePath = "VAULT_SECRET_BASEPATH";
+    public static readonly string SecretBasePath = Resolve(nameof(SecretBasePath), "VAULT_SECRET_BASEPATH");
 
     // نام Auth Method Mount برای Secret
     // [Optional] مقدار پیش‌فرض: userpass
-    public const string SecretAuthMount = "VAULT_SECRET_AUTH_MOUNT";
+    public static readonly string SecretAuthMount = Resolve(nameof(SecretAuthMount), "VAULT_SECRET_AUTH_MOUNT");
 
     // نام کاربری احراز هویت Secret
     // [Optional] در صورت عدم تنظیم، احراز هویت Business استفاده می‌شود.
-    public const string SecretUsername = "VAULT_SECRET_USERNAME";
+    public static readonly string SecretUsername = Resolve(nameof(SecretUsername), "VAULT_SECRET_USERNAME");
 
     // رمز عبور احراز هویت Secret
     // [Optional] در صورت عدم تنظیم، احراز هویت Business استفاده می‌شود.
-    public const string SecretPassword = "VAULT_SECRET_PASSWORD";
+    public static readonly string SecretPassword = Resolve(nameof(SecretPassword), "VAULT_SECRET_PASSWORD");
 
     // توکن احراز هویت Secret
     // [Alternative] برای احراز هویت مستقل Secret
     // در صورت عدم تنظیم، احراز هویت Business استفاده می‌شود.
-    public const string SecretToken = "VAULT_SECRET_TOKEN";
+    public static readonly string SecretToken = Resolve(nameof(SecretToken), "VAULT_SECRET_TOKEN");
 
     // ==========================================
     // General Options
@@ -139,15 +183,15 @@ internal static class VaultEnvironmentVariables
 
     // اجازه اتصال بدون اعتبارسنجی Certificate
     // [Optional] مقدار پیش‌فرض: false
-    public const string Insecure = "VAULT_INSECURE";
+    public static readonly string Insecure = Resolve(nameof(Insecure), "VAULT_INSECURE");
 
     // فعال‌سازی بررسی تغییرات تنظیمات Vault
     // [Optional] مقدار پیش‌فرض: false
-    public const string ReloadOnChange = "VAULT_RELOAD_ONCHANGE";
+    public static readonly string ReloadOnChange = Resolve(nameof(ReloadOnChange), "VAULT_RELOAD_ONCHANGE");
 
     // فاصله زمانی بررسی تغییرات برحسب ثانیه
     // [Optional] مقدار پیش‌فرض: 180
-    public const string Interval = "VAULT_INTERVAL";
+    public static readonly string Interval = Resolve(nameof(Interval), "VAULT_INTERVAL");
 
     // ==========================================
     // Default Values
@@ -161,12 +205,45 @@ internal static class VaultEnvironmentVariables
 
     // فاصله پیش‌فرض بررسی تغییرات
     public const int DefaultReloadInterval = 180;
+
+    private static string Resolve(string key, string defaultValue)
+    {
+        var value = Section[key];
+
+        return string.IsNullOrWhiteSpace(value) ? defaultValue : value;
+    }
+
+    private static IConfigurationSection LoadSection()
+    {
+        var environment =
+            Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ??
+            Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") ??
+            "Production";
+
+        return new ConfigurationBuilder()
+            .SetBasePath(Directory.GetCurrentDirectory())
+            .AddJsonFile("appsettings.json", optional: true)
+            .AddJsonFile($"appsettings.{environment}.json", optional: true)
+            .Build()
+            .GetSection(SectionName);
+    }
 }
 ```
 
+### این تغییر چه چیزی را عوض می‌کند؟
+
+- **نام متغیرها قابل تنظیم شد:** هر مقدار در بخش `Vault:EnvironmentVariables` می‌تواند نام واقعی متغیر محیطی را تغییر دهد. اگر کلیدی حذف یا خالی باشد، `Resolve` همان نام پیش‌فرض `VAULT_...` را برمی‌گرداند؛ پس رفتار پیش‌فرض نسبت به قبل تغییری نکرده است.
+- **`LoadSection` چگونه فایل را پیدا می‌کند:** محیط از `DOTNET_ENVIRONMENT` و در نبود آن از `ASPNETCORE_ENVIRONMENT` خوانده می‌شود (پیش‌فرض `Production`). سپس `appsettings.json` و `appsettings.{environment}.json` از مسیر جاری پردازش (`Directory.GetCurrentDirectory()`) بارگذاری می‌شوند. هر دو فایل `optional: true` هستند.
+- **ترتیب مقداردهی مهم است:** `Section` باید قبل از فیلدهای `Address` و بقیه تعریف شود، چون فیلدهای `static` به ترتیب متن مقداردهی می‌شوند و در غیر این صورت `Section` هنوز `null` است.
+- **فقط نام‌ها از فایل می‌آیند، نه مقدارها:** مقدار واقعی هر متغیر همچنان با `Environment.GetEnvironmentVariable` در کلاس Extension خوانده می‌شود. یعنی `Vault:EnvironmentVariables` فقط «نقشه‌ی نام‌ها» است.
+- **نام‌ها یک بار در طول عمر پردازش خوانده می‌شوند:** `static readonly` فقط بار اول مقداردهی می‌شود؛ تغییر `appsettings` و ری‌استارت‌نشدن سرویس، نام متغیرها را عوض نمی‌کند. همچنین چون `LoadSection` فقط دو فایل JSON را می‌خواند، متغیری مثل `Vault__EnvironmentVariables__Address` این بخش را بازنویسی نمی‌کند.
+- **پیش‌نیاز انتشار:** فایل‌های `appsettings*.json` باید در خروجی Build/Deploy کنار برنامه وجود داشته باشند و Working Directory پردازش همان مسیر باشد؛ وگرنه همه‌ی نام‌ها به پیش‌فرض برمی‌گردند.
+
+### گروه‌بندی نام‌های پیش‌فرض
+
 ### سه گروه تنظیمات
 
-| گروه | کاربرد | متغیرها |
+| گروه | کاربرد | نام‌های پیش‌فرض |
 |---|---|---|
 | Common | مقادیر پایه که Business و Secret از آن‌ها ارث می‌برند | `VAULT_ADDR`، `VAULT_PROJECT_ROOT_KEY`، `VAULT_BASEPATH`، `VAULT_MOUNT` |
 | Business | تنظیمات عادی برنامه (غیرحساس یا کم‌حساس) | `VAULT_BUSINESS_*` |
@@ -176,7 +253,7 @@ internal static class VaultEnvironmentVariables
 
 ## بخش دوم: کلاس Extension برای اتصال به Vault
 
-این کلاس یک Extension روی `IHostBuilder` تعریف می‌کند که دو Configuration Provider به سیستم اضافه می‌کند: یکی برای Business و یکی برای Secret. همچنین در صورت فعال بودن Reload، سرویس `VaultChangeWatcher` را ثبت می‌کند.
+این کلاس یک Extension روی `IHostBuilder` تعریف می‌کند که دو Configuration Provider به سیستم اضافه می‌کند: یکی برای Business و یکی برای Secret. همچنین در صورت فعال بودن Reload، سرویس `VaultChangeWatcher` را ثبت می‌کند. توجه کنید که این کلاس تغییری نکرده و همچنان نام‌ها را از کلاس `VaultEnvironmentVariables` می‌خواند؛ فقط منبع آن نام‌ها حالا فایل‌های `appsettings` هستند.
 
 ```csharp
 using System.Security.Authentication;
@@ -484,6 +561,7 @@ configs:
       VAULT_USERNAME: "vault-viewer"
       VAULT_PASSWORD: "pass"
       VAULT_INSECURE: "true"
+      VAULT_RELOAD_ONCHANGE: "true"
       VAULT_INTERVAL: "1800"
       ASPNETCORE_ENVIRONMENT: "Beta"
 ```
@@ -493,7 +571,8 @@ configs:
 - Mount اصلی `company` است و هر دو مسیر Business و Secret زیر آن قرار دارند.
 - احراز هویت با متغیرهای Legacy (`VAULT_USERNAME`/`VAULT_PASSWORD`) تنظیم شده که برای Business به‌عنوان Fallback عمل می‌کند و Secret هم همان را به ارث می‌برد.
 - `VAULT_INSECURE=true` برای سرور Beta با Certificate خودامضا لازم است.
-- `VAULT_INTERVAL=1800` فاصله‌ی بررسی تغییرات را نیم ساعت می‌کند، اما توجه کنید که بدون `VAULT_RELOAD_ONCHANGE=true` این مقدار اثری ندارد و Watcher ثبت نمی‌شود.
+- `VAULT_RELOAD_ONCHANGE=true` سرویس `VaultChangeWatcher` را فعال می‌کند و `VAULT_INTERVAL=1800` فاصله‌ی بررسی تغییرات را نیم ساعت می‌کند. بدون `VAULT_RELOAD_ONCHANGE=true` مقدار `VAULT_INTERVAL` اثری ندارد و Watcher ثبت نمی‌شود.
+- `ASPNETCORE_ENVIRONMENT=Beta` باعث می‌شود `LoadSection` فایل `appsettings.Beta.json` را هم بارگذاری کند؛ پس اگر نام متغیرها را در آن فایل تغییر داده باشید، کلیدهای این ConfigMap هم باید با همان نام‌های جدید هماهنگ باشند. در غیر این صورت نام‌های پیش‌فرض `VAULT_*` استفاده می‌شوند.
 
 > هشدار امنیتی: رمز عبور را در ConfigMap معمولی (که به‌صورت متن ساده در کلاستر ذخیره می‌شود) قرار ندهید. این مقادیر را در Secret کلاستر یا سیستم مدیریت Secret نگه دارید و فقط به‌صورت متغیر محیطی تزریق کنید. مقدار `VAULT_INSECURE=true` را هم فقط در محیط‌های غیرProduction با Certificate خودامضا فعال کنید.
 
@@ -577,7 +656,7 @@ path "company/metadata/secrets/My/Prj/Worker/AppSettings" {
 
 این ساختار سه مزیت اصلی دارد:
 
-1. **پیکربندی بدون کد**: تغییر آدرس، Mount، مسیر یا روش احراز هویت فقط با تغییر متغیرهای محیطی انجام می‌شود.
+1. **پیکربندی بدون کد**: تغییر آدرس، Mount، مسیر، روش احراز هویت و حتی نام متغیرهای محیطی فقط با تغییر `appsettings` و متغیرهای محیطی انجام می‌شود.
 2. **تفکیک Business از Secret**: هر گروه مسیر، Mount و حتی اعتبارنامه‌ی مستقل دارد و می‌توان دسترسی‌ها را با Policy دقیق محدود کرد.
 3. **سازگاری و انعطاف**: متغیرهای Legacy و Fallback باعث می‌شوند مهاجرت از تنظیمات قبلی بدون شکستن سرویس‌های موجود انجام شود.
 
