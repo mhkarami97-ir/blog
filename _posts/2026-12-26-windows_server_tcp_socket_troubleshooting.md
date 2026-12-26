@@ -14,7 +14,7 @@ An operation on a socket could not be performed because the system lacked suffic
 
 این خطا لزوماً به معنی پر شدن تعداد Socketهای یک برنامه نیست. کمبود پورت‌های موقت (Ephemeral Ports)، منابع حافظه کرنل مانند Nonpaged Pool یا منابع بافر شبکه نیز می‌توانند در بروز آن نقش داشته باشند.
 
-دستورهای این مقاله را می‌توان در PowerShell با دسترسی Administrator اجرا کرد؛ مگر اینکه دستور به‌طور مشخص برای CMD نوشته شده باشد.
+این مقاله دستورهای عیب‌یابی را برای هر دو سیستم‌عامل Windows Server و Linux ارائه می‌کند. دستورهای Windows را در PowerShell با دسترسی Administrator و دستورهای Linux را با دسترسی root یا sudo اجرا کنید.
 
 ## ۱. شناسایی پردازش‌هایی با بیشترین اتصال TCP
 
@@ -157,6 +157,252 @@ Get-NetTCPConnection -OwningProcess 1234 | Format-Table LocalAddress,LocalPort,R
 
 این خروجی آدرس و پورت محلی، آدرس و پورت مقصد و وضعیت هر اتصال را نمایش می‌دهد.
 
+
+# عیب‌یابی اتصال‌های TCP در Linux
+
+در توزیع‌های لینوکسی، ابزار اصلی برای بررسی اتصال‌ها `ss` است. ابزارهای `nstat`، `lsof` و فایل‌های اطلاعاتی زیر `/proc` نیز برای بررسی منابع شبکه و پردازش‌ها کاربرد دارند.
+
+دستورهای این بخش را با دسترسی `root` یا `sudo` اجرا کنید. در صورت نبودن بعضی ابزارها، بسته‌های مربوط به آن‌ها را نصب کنید؛ برای مثال `iproute2` ابزار `ss` و بسته `net-tools` ابزار قدیمی `netstat` را فراهم می‌کند.
+
+## ۱. شناسایی پردازش‌هایی با بیشترین اتصال TCP
+
+```bash
+# نمایش ۲۰ پردازشی که بیشترین اتصال TCP را دارند
+ss -Htanp | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort | uniq -c | sort -rn | head -20
+```
+
+این دستور PID پردازش‌های نمایش‌داده‌شده در خروجی `ss` را استخراج و تعداد اتصال‌های هر PID را محاسبه می‌کند. برای دیدن نام پردازش‌ها می‌توان PID را با `ps` بررسی کرد:
+
+```bash
+# نمایش نام و مشخصات پردازش‌های دارای PID مشخص
+ps -p 1234 -o pid,comm,args
+```
+
+مقدار `1234` را با PID موردنظر جایگزین کنید. توجه داشته باشید که این روش فقط اتصال‌هایی را می‌شمارد که `ss` توانسته مالک پردازشی آن‌ها را نمایش دهد.
+
+## ۲. بررسی تعداد اتصال‌ها بر اساس وضعیت TCP
+
+```bash
+# نمایش تعداد اتصال‌ها در هر وضعیت TCP
+ss -Htan | awk '{count[$1]++} END {for (state in count) print state,count[state]}' | sort -k2,2nr
+```
+
+وضعیت‌های مهم TCP:
+
+| وضعیت | توضیح |
+| --- | --- |
+| `ESTAB` | اتصال برقرار است. |
+| `TIME-WAIT` | اتصال بسته شده و سیستم آن را برای مدتی در این وضعیت نگه می‌دارد. |
+| `CLOSE-WAIT` | سمت مقابل اتصال را بسته است، اما برنامه محلی هنوز آن را نبسته است. |
+| `SYN-SENT` | درخواست اتصال ارسال شده و منتظر پاسخ است. |
+| `LISTEN` | برنامه در حال گوش دادن روی پورت است. |
+| `SYN-RECV` | درخواست اتصال دریافت شده و فرایند برقراری اتصال در جریان است. |
+
+## ۳. بررسی اتصال‌های برقرارشده (ESTABLISHED)
+
+```bash
+# نمایش تعداد اتصال‌های ESTABLISHED به تفکیک PID
+ss -Htanp state established | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort | uniq -c | sort -rn | head -20
+```
+
+این دستور برای شناسایی پردازش‌هایی مفید است که تعداد زیادی اتصال هم‌زمان دارند. نتیجه به سطح دسترسی کاربر و امکان مشاهده اطلاعات پردازش‌ها وابسته است.
+
+## ۴. بررسی اتصال‌های TIME_WAIT
+
+```bash
+# شمارش اتصال‌های TIME_WAIT
+ss -Htan state time-wait | wc -l
+```
+
+```bash
+# نمایش مقصدهایی که بیشترین اتصال TIME_WAIT را دارند
+ss -Htan state time-wait | awk '{print $5}' | sort | uniq -c | sort -rn | head -20
+```
+
+`TIME_WAIT` بخشی طبیعی از چرخه عمر TCP است. تعداد زیاد آن به‌تنهایی نشانه نشت Socket نیست؛ اما می‌تواند در کنار ایجاد مکرر اتصال‌های کوتاه‌مدت، به محدودیت پورت‌های موقت منجر شود.
+
+## ۵. بررسی اتصال‌های CLOSE_WAIT
+
+```bash
+# نمایش تعداد اتصال‌های CLOSE_WAIT به تفکیک PID
+ss -Htanp state close-wait | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort | uniq -c | sort -rn | head -20
+```
+
+افزایش مداوم `CLOSE_WAIT` برای یک پردازش می‌تواند نشانه بسته نشدن اتصال در برنامه باشد. مسیرهای Dispose و مدیریت Exception در برنامه را بررسی کنید.
+
+## ۶. شناسایی مقصدهایی با بیشترین اتصال
+
+```bash
+# نمایش مقصدهایی که بیشترین اتصال ESTABLISHED را دارند
+ss -Htan state established | awk '{print $5}' | sort | uniq -c | sort -rn | head -20
+```
+
+این خروجی مشخص می‌کند بیشترین اتصال‌ها به کدام IP و پورت مقصد برقرار شده‌اند.
+
+## ۷. بررسی پورت‌های محلی پرتکرار
+
+```bash
+# نمایش پورت‌های محلی با بیشترین تعداد اتصال
+ss -Htan | awk '{print $4}' | sed 's/.*://' | sort | uniq -c | sort -rn | head -20
+```
+
+این دستور پورت محلی را از خروجی `ss` استخراج می‌کند. در آدرس‌های IPv6 یا قالب‌های خاص ممکن است برای تحلیل دقیق‌تر به پردازش جداگانه نیاز باشد.
+
+## ۸. مشاهده آمار کلی TCP
+
+```bash
+# نمایش آمار و شمارنده‌های شبکه در Kernel
+nstat -az
+```
+
+در صورت نصب بودن `net-tools`، دستور زیر نیز آمار کلی شبکه را نمایش می‌دهد:
+
+```bash
+# نمایش آمار کلی پروتکل‌های شبکه
+netstat -s
+```
+
+## ۹. بررسی محدوده پورت‌های موقت
+
+```bash
+# نمایش محدوده پورت‌های موقت IPv4
+cat /proc/sys/net/ipv4/ip_local_port_range
+```
+
+خروجی معمولاً شامل دو عدد است که حد پایین و بالای محدوده پورت‌های موقت را مشخص می‌کنند.
+
+```bash
+# شمارش اتصال‌های TCP در وضعیت‌های رایج
+ss -Htan | wc -l
+```
+
+این شمارش تعداد ردیف‌های اتصال TCP را نشان می‌دهد و معادل تعداد دقیق پورت‌های موقت مصرف‌شده نیست. برای تشخیص کمبود پورت باید وضعیت اتصال‌ها، محدوده پورت‌ها و خطاهای برنامه نیز بررسی شوند.
+
+## ۱۰. بررسی مصرف حافظه Socket و Kernel
+
+```bash
+# نمایش آمار مصرف Socketهای شبکه در Kernel
+cat /proc/net/sockstat
+```
+
+خروجی نمونه:
+
+```text
+sockets: used 1234
+TCP: inuse 120 alloc 140 mem 25
+UDP: inuse 10
+```
+
+فیلدهای مهم در خط TCP:
+
+- `inuse`: تعداد Socketهای TCP در حال استفاده.
+- `alloc`: تعداد ساختارهای Socket تخصیص‌یافته در Kernel.
+- `mem`: تعداد صفحات حافظه مصرف‌شده برای بافرهای TCP.
+
+مقادیر دقیق و فیلدهای خروجی ممکن است با نسخه Kernel تفاوت داشته باشند.
+
+برای مشاهده اطلاعات حافظه Kernel نیز می‌توان از دستور زیر استفاده کرد:
+
+```bash
+# نمایش شاخص‌های مرتبط با حافظه Kernel
+grep -E 'Slab|SReclaimable|SUnreclaim|MemAvailable' /proc/meminfo
+```
+
+## ۱۱. بررسی File Descriptorهای پردازش‌ها
+
+در لینوکس Socketها نیز به‌صورت File Descriptor در اختیار پردازش قرار می‌گیرند. برای مشاهده پردازش‌هایی که بیشترین File Descriptor باز دارند:
+
+```bash
+# نمایش ۲۰ پردازش با بیشترین تعداد File Descriptor باز
+for p in /proc/[0-9]*; do pid=${p##*/}; count=$(find "$p/fd" -maxdepth 1 -type l 2>/dev/null | wc -l); name=$(ps -p "$pid" -o comm= 2>/dev/null); printf '%s %s %s\n' "$count" "$pid" "$name"; done | sort -rn | head -20
+```
+
+این دستور تعداد تمام File Descriptorها را می‌شمارد، نه فقط Socketها. برای مشاهده Socketهای یک پردازش مشخص، از `lsof` استفاده کنید:
+
+```bash
+# نمایش Socketهای باز متعلق به یک PID مشخص
+lsof -nP -a -p 1234 -i
+```
+
+## ۱۲. مشاهده اتصال‌های یک Process مشخص
+
+```bash
+# نمایش اتصال‌های TCP متعلق به PID مشخص
+ss -Htanp | grep 'pid=1234'
+```
+
+در این دستور `1234` را با PID موردنظر جایگزین کنید. برای مشاهده تمام فایل‌ها و Socketهای باز پردازش نیز می‌توان از دستور زیر استفاده کرد:
+
+```bash
+# نمایش تمام File Descriptorهای باز یک پردازش
+ls -l /proc/1234/fd
+```
+
+## ۱۳. بررسی محدودیت File Descriptor
+
+```bash
+# نمایش محدودیت File Descriptor برای Shell فعلی
+ulimit -n
+```
+
+```bash
+# نمایش حداکثر تعداد File Descriptor قابل تخصیص در سطح سیستم
+cat /proc/sys/fs/file-max
+```
+
+```bash
+# نمایش تعداد File Descriptorهای تخصیص‌یافته، آزاد و حداکثر مجاز
+cat /proc/sys/fs/file-nr
+```
+
+محدودیت `ulimit -n` مربوط به Shell و پردازش‌هایی است که از آن اجرا می‌شوند. برای سرویس‌های `systemd` باید محدودیت همان سرویس، از جمله مقدار `LimitNOFILE`، نیز بررسی شود.
+
+## ۱۴. مشاهده خلاصه وضعیت Socketها
+
+```bash
+# نمایش خلاصه تعداد Socketها و وضعیت پروتکل‌ها
+ss -s
+```
+
+این دستور خلاصه‌ای از تعداد Socketها و وضعیت پروتکل‌های مختلف را نمایش می‌دهد و برای بررسی اولیه مناسب است.
+
+## مقایسه دستورات Windows و Linux
+
+| موضوع | Windows | Linux |
+| --- | --- | --- |
+| اتصال‌های TCP | `Get-NetTCPConnection` | `ss -tanp` |
+| وضعیت اتصال‌ها | `Group-Object State` | `ss -s` یا گروه‌بندی خروجی `ss` |
+| آمار TCP | `netstat -s` | `nstat -az` |
+| TIME_WAIT | `Get-NetTCPConnection -State TimeWait` | `ss -tan state time-wait` |
+| CLOSE_WAIT | `Get-NetTCPConnection -State CloseWait` | `ss -tan state close-wait` |
+| محدوده پورت موقت | `netsh int ipv4 show dynamicport tcp` | `/proc/sys/net/ipv4/ip_local_port_range` |
+| آمار حافظه Socket | Performance Counters | `/proc/net/sockstat` |
+| محدودیت Handle / FD | Process Handle Count | `ulimit -n` و `/proc/sys/fs/file-max` |
+| اتصال‌های یک Process | `-OwningProcess PID` | `ss -tanp` یا `lsof` |
+
+## اولویت پیشنهادی برای عیب‌یابی Linux
+
+برای شروع بررسی در Linux، این پنج دستور اطلاعات اولیه مناسبی ارائه می‌کنند:
+
+```bash
+# 1. خلاصه وضعیت Socketها
+ss -s
+
+# 2. تعداد اتصال‌ها به تفکیک وضعیت
+ss -Htan | awk '{count[$1]++} END {for (state in count) print state,count[state]}' | sort -k2,2nr
+
+# 3. آمار مصرف Socket در Kernel
+cat /proc/net/sockstat
+
+# 4. محدوده پورت‌های موقت
+cat /proc/sys/net/ipv4/ip_local_port_range
+
+# 5. وضعیت File Descriptorهای سیستم
+cat /proc/sys/fs/file-nr
+```
+
+در لینوکس نیز تعداد زیاد `TIME_WAIT` به‌تنهایی اثبات‌کننده نشت Socket نیست. برای تشخیص دقیق باید تعداد اتصال‌ها، مصرف حافظه Socket، محدودیت File Descriptor و روند تغییر آن‌ها در طول زمان بررسی شوند.
+
 ## بررسی‌های تکمیلی برای برنامه‌های .NET
 
 اگر Process مشکوک متعلق به یک سرویس .NET است، موارد زیر ارزش بررسی دارند:
@@ -166,11 +412,6 @@ Get-NetTCPConnection -OwningProcess 1234 | Format-Table LocalAddress,LocalPort,R
 - **مدیریت اتصال‌های هم‌زمان:** تعداد درخواست‌های هم‌زمان و محدودیت‌های اتصال به سرویس‌های مقصد را بررسی کنید.
 - **Connection Pool:** تنظیمات Pool و نحوه استفاده از اتصال‌های HTTP و پایگاه داده را بررسی کنید.
 - **مدیریت Timeout و Cancellation:** درخواست‌هایی که برای مدت طولانی باز می‌مانند می‌توانند منابع اتصال را اشغال کنند.
-
-مستندات رسمی مرتبط:
-
-- [Microsoft Learn - IHttpClientFactory](https://learn.microsoft.com/en-us/dotnet/core/extensions/httpclient-factory)
-- [Microsoft Learn - HttpClient guidelines](https://learn.microsoft.com/en-us/dotnet/fundamentals/networking/http/httpclient-guidelines)
 
 ## ترتیب پیشنهادی برای عیب‌یابی
 
