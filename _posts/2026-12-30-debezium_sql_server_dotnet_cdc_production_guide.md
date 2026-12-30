@@ -9,10 +9,6 @@ tags: [debezium, cdc, sql-server, kafka-connect, kafka, dotnet, csharp, always-o
 
 این مطلب برای کسی نوشته شده که تا امروز با Debezium کار نکرده و می‌خواهد آن را در یک سیستم واقعی و پربار، در محیط پروداکشن، راه‌اندازی و نگهداری کند. مسیر را از صفر شروع می‌کنیم و تا جایی پیش می‌رویم که بتوانی یک پایپ‌لاین CDC کامل روی SQL Server بسازی، تغییرات را در `.NET Core` مصرف کنی، روی Always On و read-only replica راه‌اندازی کنی و عملیات را مانیتور و عیب‌یابی کنی.
 
-تمام نکات این مطلب بر اساس مستندات رسمی خود Debezium و مایکروسافت است. هر جا لازم بوده، نام دقیق پراپرتی، پیش‌فرض‌ها و رفتار واقعی را آورده‌ام؛ چیزی که مطمئن نبوده‌ام را ننوشته‌ام.
-
----
-
 ## بخش ۱: CDC چیست و Debezium چه کاری می‌کند
 
 ### مفهوم CDC
@@ -40,8 +36,6 @@ Debezium یک پلتفرم متن‌باز CDC است که روی روش **log-b
 - جایگزین طراحی داده نیست؛ فقط تغییرات را می‌رساند، منطق مصرف برای توست.
 - تضمین «دقیقاً یک‌بار» (exactly-once) ندارد؛ مدل تحویل **حداقل یک‌بار (at-least-once)** است. پس در سمت مصرف باید idempotent باشی.
 - ترتیب رویدادها فقط **در سطح هر key** تضمین می‌شود (چون Kafka هر key را در یک partition نگه می‌دارد)، نه ترتیب سراسری بین کلیدهای مختلف.
-
----
 
 ## بخش ۲: معماری و جریان رویداد
 
@@ -139,8 +133,6 @@ fulfillment.testDB.dbo.orders
 - **topic تغییرات DDL:** در صورت فعال بودن، پیام‌های DDL را منتشر می‌کند.
 
 این topicهای داخلی را مصرف نکن و رویشان آلارم نگذار؛ فقط بدان که وجود دارند.
-
----
 
 ## بخش ۳: پیش‌نیازهای SQL Server
 
@@ -256,8 +248,6 @@ SELECT * FROM msdb.dbo.cdc_jobs;
 - **restore/attach:** اگر دیتابیس را به سرور دیگر restore کنی، به‌صورت پیش‌فرض CDC غیرفعال می‌شود. برای حفظش از گزینه‌ی `KEEP_CDC` استفاده کن. (روی نسخه‌ی غیر از Standard/Enterprise/Managed Instance، restore با `KEEP_CDC` با خطای 934 مسدود می‌شود.)
 - **contained database:** CDC در دیتابیس‌های contained پشتیبانی نمی‌شود.
 
----
-
 ## بخش ۴: نصب و راه‌اندازی Kafka Connect + افزونه Debezium
 
 ### روش پیشنهادی: ایمیج آماده‌ی Debezium
@@ -301,8 +291,6 @@ docker run -d --name connect \
 - **Avro:** با `io.confluent.connect.avro.AvroConverter` و `schema.registry.url`؛ برای schema evolution جدی‌تر است ولی نیاز به Schema Registry دارد.
 
 برای `.NET Core` که در ادامه پیاده می‌کنیم، JSON بدون schema انتخاب می‌کنیم.
-
----
 
 ## بخش ۵: کانفیگ کامل کانکتور SQL Server
 
@@ -420,8 +408,6 @@ curl -s -X POST http://localhost:8083/connectors \
 
 هیچ پسوردی را خام در JSON نگذار. از ConfigProvider استفاده کن (`config.providers` + جایگزین `${...}`). نمونه‌ی File provider در config بالا آمده. در K8s می‌توان از `KubernetesSecretConfigProvider` استفاده کرد.
 
----
-
 ## بخش ۶: اسنپ‌شات اولیه و اسنپ‌شات افزایشی
 
 ### گردش کار اسنپ‌شات اولیه
@@ -520,8 +506,6 @@ VALUES ('stop-1',
 
 اگر `data-collections` را حذف کنی، کل اسنپ‌شات در حال اجرا متوقف می‌شود. در حالت کانال Kafka، این سیگنال با key = `topic.prefix` و value به شکل JSON مشابه فرستاده می‌شود.
 
----
-
 ## بخش ۷: پاک‌سازی envelope با SMT (اختیاری ولی پرکاربرد)
 
 Transform استاندارد `ExtractNewRecordState` (نام قدیمی‌تر: `UnwrapFromEnvelope`) پاکت `before/after` را باز می‌کند و مستقیماً مقدار `after` را روی پیام می‌گذارد. مصرف‌کننده‌ی ساده‌تر، راحت‌تر می‌فهمد.
@@ -573,8 +557,6 @@ Transform استاندارد `ExtractNewRecordState` (نام قدیمی‌تر: 
 ```
 
 با این تنظیم، پیام‌های خطادار به topic DLQ می‌روند و شامل هدرهای زمینه (context) برای عیب‌یابی هستند. این را روی topic جدا و با آلارم بگذار تا پیام‌ها بی‌صدا گم نشوند.
-
----
 
 ## بخش ۸: مصرف تغییرات در .NET Core
 
@@ -815,8 +797,6 @@ public sealed class CustomerFlat
 
 اگر `delete.tombstone.handling.mode=rewrite` باشد، دیگر tombstone جدا نمی‌آید و به‌جایش `__deleted` می‌آید؛ مدیریتش راحت‌تر است.
 
----
-
 ## بخش ۹: سناریوی Always On (primary / secondary)
 
 ### چرا از replica می‌خوانیم
@@ -959,8 +939,6 @@ EXEC sys.sp_update_job
 - **غیرفعال‌کردن CDC در AG:** در SQL Server 2016 SP2 به بعد، غیرفعال‌کردن CDC در دیتابیس داخل AG کار اضافه‌ای نیاز ندارد. در نسخه‌های قدیمی‌تر، باید سرویس SQL Server را روی همه‌ی secondaryها ریستارت کنی یا دیتابیس را از همه‌ی replicaها حذف و مجدداً اضافه کنی، تا log truncation بلاک نشود.
 - **لاگین‌ها:** برای دسترسی به داده‌ی CDC بعد از failover، توصیه می‌شود از login دامنه استفاده کنی؛ اگر login از نوع SQL Server authentication باشد، فقط روی همان node اولیه کار می‌کند و روی secondaryها/primary جدید قابل استفاده نیست.
 
----
-
 ## بخش ۱۰: مانیتورینگ عملیات
 
 برای یک سیستم پروداکشن، سه لایه‌ی مانیتورینگ لازم است: وضعیت connector، وضعیت CDC در SQL Server، و وضعیت مصرف در Kafka.
@@ -1056,8 +1034,6 @@ kafka-consumer-groups.sh --bootstrap-server kafka1:9092 \
 - offsetها تازه بمانند و بعد از ریستارت رویداد کمتری دوباره فرستاده شود.
 - مانیتور بتواند بین «سکوت به‌خاطر نبود تغییر» و «خرابی connector» تفاوت بگذارد.
 
----
-
 ## بخش ۱۱: چالش‌های پروداکشن و راه‌حل‌ها
 
 ### ۱. تحویل at-least-once و تکرار رویداد
@@ -1108,8 +1084,6 @@ Debezium تضمین exactly-once ندارد؛ ممکن است یک رویداد 
 
 خواندن CDC از primary می‌تواند I/O سرور اصلی را بالا ببرد. **راه‌حل:** از read-only replica استفاده کن و `driver.applicationIntent=ReadOnly`.
 
----
-
 ## بخش ۱۲: ران‌بوک عملیاتی (Runbook)
 
 ### راه‌اندازی اولیه
@@ -1152,8 +1126,6 @@ Debezium تضمین exactly-once ندارد؛ ممکن است یک رویداد 
 - اگر lag بالا رفته → `QueueRemainingCapacity` و ظرفیت مصرف‌کننده را ببین.
 - اگر change data efficient نیست → `sys.dm_cdc_log_scan_sessions` و تنظیمات job را ببین.
 
----
-
 ## بخش ۱۳: چک‌لیست استقرار در پروداکشن
 
 - [ ] نسخه‌ی SQL Server (Standard/Enterprise/MI) و پارادایم کلاستر (AG) مشخص و مستند شده.
@@ -1172,8 +1144,6 @@ Debezium تضمین exactly-once ندارد؛ ممکن است یک رویداد 
 - [ ] مصرف‌کننده idempotent و commit فقط پس از پردازش موفق.
 - [ ] ران‌بوک failover شامل ساخت jobهای CDC و غیرفعال‌سازی قبلی نوشته و تست شده.
 - [ ] آلارم روی: `Connected`، `MilliSecondsSinceLastEvent`، `QueueRemainingCapacity`، `sys.dm_cdc_errors`، lag مصرف.
-
----
 
 ## جمع‌بندی
 
